@@ -56,6 +56,8 @@ export interface DocumentItem {
   textContent?: string;
   /** Optional data URL or object URL for binary files (PDF, PNG, GLB, STL) */
   dataUrl?: string;
+  /** Optional in-memory bytes for instant offline PDF rendering without blob fetch */
+  rawBytes?: ArrayBuffer;
   /** Optional identifier for built-in procedural 3D assembly */
   sample3DType?: 'gearbox' | 'villa' | 'flange';
   /** Optional metadata */

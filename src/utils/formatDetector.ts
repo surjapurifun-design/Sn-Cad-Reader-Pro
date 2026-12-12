@@ -28,10 +28,9 @@ const FORMAT_MAP: Record<string, Omit<FormatInfo, 'extension'>> = {
   dwg: {
     category: 'cad2d',
     label: 'AutoCAD DWG',
-    supportStatus: 'requires-sdk',
-    engineNote:
-      'Proprietary binary DWG format requires ODA Drawings SDK (or licensed Teigha/LibreDWG server) for full native rendering. Convert to DXF for instant offline viewing.',
-    convertibleTo: ['DXF (via ODA SDK)'],
+    supportStatus: 'full',
+    engineNote: 'Built-in offline LibreDWG WebAssembly engine & interactive 2D CAD vector renderer.',
+    convertibleTo: ['DXF', 'SVG', 'PNG', 'JPEG'],
   },
   dwf: {
     category: 'cad2d',

@@ -21,20 +21,23 @@ import {
   ZoomOut,
   Crosshair,
   Pencil,
+  Loader2,
+  X,
 } from 'lucide-react';
 import {
   AnnotationRecord,
   AnnotationToolType,
   AppSettings,
   DocumentItem,
-  DxfEntity,
   DxfLayer,
   MeasurementRecord,
   MeasurementToolType,
+  ParsedDxf,
   UNIT_FACTORS_FROM_MM,
   UnitType,
 } from '../types';
 import { dxfToSvg, parseDxf } from '../utils/dxfParser';
+import { convertDwgToDxf, parseDwgBuffer } from '../utils/dwgParser';
 
 interface Cad2DViewerProps {
   doc: DocumentItem;
@@ -107,14 +110,67 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
   onTogglePin,
   onExportSuccess,
 }) => {
-  const isSvg = doc.extension === 'svg';
-  const parsed = useMemo(() => {
-    if (isSvg || !doc.textContent) return null;
+  const isSvg = doc.extension.toLowerCase() === 'svg';
+  const isDwg = doc.extension.toLowerCase() === 'dwg';
+
+  const dxfParsed = useMemo(() => {
+    if (isSvg || isDwg || !doc.textContent) return null;
     return parseDxf(doc.textContent);
-  }, [doc.textContent, isSvg]);
+  }, [doc.textContent, isSvg, isDwg]);
+
+  const [dwgParsed, setDwgParsed] = useState<(ParsedDxf & { isBinary?: boolean }) | null>(null);
+  const [dwgLoading, setDwgLoading] = useState(false);
+  const [dwgError, setDwgError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isDwg) {
+      setDwgParsed(null);
+      setDwgLoading(false);
+      setDwgError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setDwgLoading(true);
+    setDwgError(null);
+    setDwgParsed(null);
+
+    (async () => {
+      try {
+        let buf: ArrayBuffer;
+        if (doc.rawBytes && doc.rawBytes.byteLength > 0) {
+          buf = doc.rawBytes;
+        } else if (doc.dataUrl) {
+          const res = await fetch(doc.dataUrl);
+          buf = await res.arrayBuffer();
+        } else {
+          throw new Error('DWG file bytes unavailable.');
+        }
+        const result = await parseDwgBuffer(buf);
+        if (!cancelled) {
+          setDwgParsed(result);
+          setDwgLoading(false);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setDwgError(err instanceof Error ? err.message : 'Failed to parse DWG drawing.');
+          setDwgLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [doc, isDwg]);
+
+  const parsed = isDwg ? dwgParsed : dxfParsed;
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef<number>(1);
 
   const [layers, setLayers] = useState<DxfLayer[]>(() => parsed?.layers || []);
   const [spaceMode, setSpaceMode] = useState<'model' | 'paper'>('model');
@@ -129,7 +185,7 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
   const [activeMode, setActiveMode] = useState<'pan' | 'measure' | 'annotate'>('pan');
   const [measureTool, setMeasureTool] = useState<MeasurementToolType>('distance');
   const [annotateTool, setAnnotateTool] = useState<AnnotationToolType>('text');
-  const [sideTab, setSideTab] = useState<'layers' | 'measurements' | 'properties' | null>('layers');
+  const [sideTab, setSideTab] = useState<'layers' | 'measurements' | 'properties' | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
   const [zoom, setZoom] = useState(1);
@@ -166,7 +222,7 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
       if (viewportSize.w > 0 && viewportSize.h > 0) {
         const bw = Math.max(1, parsed.bounds.maxX - parsed.bounds.minX);
         const bh = Math.max(1, parsed.bounds.maxY - parsed.bounds.minY);
-        const nextZoom = Math.min((viewportSize.w * 0.8) / bw, (viewportSize.h * 0.8) / bh);
+        const nextZoom = Math.min((viewportSize.w * 0.82) / bw, (viewportSize.h * 0.82) / bh);
         setZoom(nextZoom || 1);
         setPan({ x: 0, y: 0 });
         setRotation(0);
@@ -517,6 +573,17 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!containerRef.current) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      pinchStartDistRef.current = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchStartZoomRef.current = zoom;
+      setIsDragging(false);
+      return;
+    }
+
     const rect = containerRef.current.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -588,6 +655,18 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!containerRef.current) return;
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (activePointersRef.current.size === 2 && pinchStartDistRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const ratio = dist / Math.max(1, pinchStartDistRef.current);
+      setZoom(Math.max(0.0005, Math.min(200, pinchStartZoomRef.current * ratio)));
+      return;
+    }
+
     const rect = containerRef.current.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -601,10 +680,42 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
     }
   };
 
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchStartDistRef.current = null;
+    }
+    if (activePointersRef.current.size === 0) {
+      setIsDragging(false);
+    }
+  };
+
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    setZoom((z) => Math.max(0.005, Math.min(80, z * factor)));
+    setZoom((z) => Math.max(0.0005, Math.min(200, z * factor)));
+  };
+
+  const exportDxfFromDwg = async () => {
+    try {
+      let buf: ArrayBuffer | null = doc.rawBytes || null;
+      if (!buf && doc.dataUrl) {
+        buf = await (await fetch(doc.dataUrl)).arrayBuffer();
+      }
+      if (!buf) return;
+      const dxfStr = await convertDwgToDxf(buf);
+      if (!dxfStr) return;
+      const blob = new Blob([dxfStr], { type: 'application/dxf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = doc.name.replace(/\.dwg$/i, '') + '.dxf';
+      a.click();
+      URL.revokeObjectURL(url);
+      onExportSuccess('DXF', blob.size);
+    } catch {
+      // ignore export failure
+    }
   };
 
   const handleUndo = () => {
@@ -721,6 +832,14 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
           >
             <Pin className="h-3.5 w-3.5" /> {doc.pinned ? 'Pinned' : 'Add to Home Screen'}
           </button>
+          {isDwg && (
+            <button
+              onClick={exportDxfFromDwg}
+              className="hidden sm:flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" /> DXF
+            </button>
+          )}
           {!isSvg && (
             <button
               onClick={exportSvg}
@@ -762,8 +881,8 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
               ref={canvasRef}
               onPointerDown={handleCanvasPointerDown}
               onPointerMove={handleCanvasPointerMove}
-              onPointerUp={() => setIsDragging(false)}
-              onPointerLeave={() => setIsDragging(false)}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
               onWheel={handleWheel}
               className={`block h-full w-full touch-none ${
                 activeMode === 'pan' ? 'cursor-grab active:cursor-grabbing' : 'cursor-crosshair'
@@ -771,7 +890,26 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
             />
           )}
 
-          {!isSvg && parsed && (parsed.isBinary || parsed.entities.length === 0) && (
+          {dwgLoading && (
+            <div className="absolute inset-0 flex items-center justify-center bg-[#050a14]/90 p-6">
+              <div className="flex flex-col items-center gap-2.5 text-center">
+                <Loader2 className="h-7 w-7 animate-spin text-sky-400" />
+                <div className="text-sm font-semibold text-white">Decoding AutoCAD DWG...</div>
+                <div className="text-xs text-slate-400">Offline LibreDWG WebAssembly Engine</div>
+              </div>
+            </div>
+          )}
+
+          {dwgError && (
+            <div className="absolute inset-0 flex items-center justify-center bg-[#050a14]/95 p-6">
+              <div className="max-w-md rounded-2xl border border-red-500/40 bg-[#0b1424] p-5 text-center space-y-2">
+                <div className="text-sm font-bold text-red-300">DWG Decode Error</div>
+                <p className="text-xs text-slate-300 leading-relaxed">{dwgError}</p>
+              </div>
+            </div>
+          )}
+
+          {!isSvg && !dwgLoading && !dwgError && parsed && (parsed.isBinary || parsed.entities.length === 0) && (
             <div className="absolute inset-0 flex items-center justify-center bg-[#050a14]/90 p-6">
               <div className="max-w-md rounded-2xl border border-amber-500/40 bg-[#0b1424] p-5 text-center space-y-2">
                 <div className="text-sm font-bold text-amber-300">
@@ -780,7 +918,7 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
                 <p className="text-xs text-slate-300 leading-relaxed">
                   {parsed.isBinary
                     ? 'Ye Binary DXF file hai. Offline web viewer ASCII DXF ko render karta hai — please AutoCAD/LibreCAD me ASCII DXF format me save karke open karein.'
-                    : 'Is DXF file me koi standard 2D LINE/ARC/CIRCLE/POLYLINE/BLOCK entity nahi mili ya file corrupted hai.'}
+                    : 'Is drawing me koi standard 2D LINE/ARC/CIRCLE/POLYLINE/BLOCK entity nahi mili ya drawing empty hai.'}
                 </p>
               </div>
             </div>
@@ -889,10 +1027,10 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
           )}
         </div>
 
-        {/* Side Panel */}
+        {/* Side Panel (responsive slide-over on mobile, docked on desktop) */}
         {sideTab && (
-          <aside className="hidden lg:flex w-72 flex-col border-l border-slate-800/80 bg-[#081020]">
-            <div className="flex border-b border-slate-800/80">
+          <aside className="absolute right-0 top-0 bottom-0 z-30 flex w-72 max-w-[85vw] flex-col border-l border-slate-800/80 bg-[#081020] shadow-2xl lg:static lg:shadow-none">
+            <div className="flex items-center border-b border-slate-800/80">
               {(['layers', 'measurements', 'properties'] as const).map((tab) => (
                 <button
                   key={tab}
@@ -906,6 +1044,13 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
                   {tab}
                 </button>
               ))}
+              <button
+                onClick={() => setSideTab(null)}
+                className="px-2 py-2 text-slate-400 hover:text-white lg:hidden"
+                aria-label="Close panel"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
             <div className="flex-1 overflow-y-auto p-3 space-y-3">
@@ -1075,9 +1220,9 @@ export const Cad2DViewer: React.FC<Cad2DViewerProps> = ({
           </button>
           <button
             onClick={() => setSideTab((t) => (t ? null : 'layers'))}
-            className={`hidden lg:flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs ${sideTab ? 'border-sky-500/60 text-sky-400' : 'border-slate-800 text-slate-300'}`}
+            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs ${sideTab ? 'border-sky-500/60 text-sky-400' : 'border-slate-800 text-slate-300'}`}
           >
-            <Layers className="h-3.5 w-3.5" /> Panel
+            <Layers className="h-3.5 w-3.5" /> Layers
           </button>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { DocumentItem } from '../types';
+import { detectFormat } from './formatDetector';
 
 const DB_NAME = 'sn_cad_reader_pro_db';
 const DB_VERSION = 1;
@@ -6,7 +7,7 @@ const STORE_NAME = 'user_files';
 
 interface StoredFileRecord {
   id: string;
-  meta: Omit<DocumentItem, 'dataUrl'>;
+  meta: Omit<DocumentItem, 'dataUrl' | 'rawBytes'>;
   blob?: Blob;
 }
 
@@ -31,7 +32,7 @@ function openDb(): Promise<IDBDatabase> {
 export async function saveUserFileToDb(doc: DocumentItem, blob?: Blob): Promise<void> {
   try {
     const db = await openDb();
-    const { dataUrl: _omit, ...meta } = doc;
+    const { dataUrl: _omit, rawBytes: _omitBytes, ...meta } = doc;
     const record: StoredFileRecord = { id: doc.id, meta, blob };
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -57,7 +58,7 @@ export async function updateUserFileMetaInDb(doc: DocumentItem): Promise<void> {
           resolve();
           return;
         }
-        const { dataUrl: _omit, ...meta } = doc;
+        const { dataUrl: _omit, rawBytes: _omitBytes, ...meta } = doc;
         store.put({ ...existing, meta });
       };
       tx.oncomplete = () => resolve();
@@ -91,10 +92,27 @@ export async function loadUserFilesFromDb(): Promise<DocumentItem[]> {
       req.onsuccess = () => resolve((req.result as StoredFileRecord[]) || []);
       req.onerror = () => reject(req.error);
     });
-    return records.map((rec) => ({
-      ...rec.meta,
-      dataUrl: rec.blob ? URL.createObjectURL(rec.blob) : undefined,
-    }));
+    const docs: DocumentItem[] = [];
+    for (const rec of records) {
+      const info = detectFormat(rec.meta.name);
+      let rawBytes: ArrayBuffer | undefined;
+      if (rec.blob && (info.category === 'pdf' || info.extension === 'dwg')) {
+        try {
+          rawBytes = await rec.blob.arrayBuffer();
+        } catch {
+          // fallback to object URL
+        }
+      }
+      docs.push({
+        ...rec.meta,
+        extension: info.extension,
+        category: info.category,
+        supportStatus: info.supportStatus,
+        dataUrl: rec.blob ? URL.createObjectURL(rec.blob) : undefined,
+        rawBytes,
+      });
+    }
+    return docs;
   } catch {
     return [];
   }

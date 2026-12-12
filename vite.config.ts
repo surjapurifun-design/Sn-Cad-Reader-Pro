@@ -17,6 +17,7 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'share-target-sw.js',
+          'pdf.worker.min.js',
         ],
         manifest: {
           id: '/',
@@ -104,8 +105,12 @@ export default defineConfig(() => {
         } as Record<string, unknown>,
         workbox: {
           importScripts: ['/share-target-sw.js'],
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,wasm}'],
+          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
+          navigateFallbackDenylist: [/^\/api/, /^\/src/, /^\/node_modules/, /^\/@vite/, /^\/wasm/],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

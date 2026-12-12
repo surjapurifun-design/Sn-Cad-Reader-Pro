@@ -158,11 +158,15 @@ export default function App() {
           const isText = ['dxf', 'svg', 'txt', 'rtf', 'csv'].includes(info.extension);
           let textContent: string | undefined;
           let dataUrl: string | undefined;
+          let rawBytes: ArrayBuffer | undefined;
 
           if (isText) {
             textContent = await file.text();
           } else {
             dataUrl = URL.createObjectURL(file);
+            if (info.category === 'pdf' || info.extension === 'dwg') {
+              rawBytes = await file.arrayBuffer();
+            }
           }
 
           const doc: DocumentItem = {
@@ -178,6 +182,7 @@ export default function App() {
             supportStatus: info.supportStatus,
             textContent,
             dataUrl,
+            rawBytes,
             collection: sourceLabel || 'Device Storage',
           };
 
@@ -428,7 +433,7 @@ export default function App() {
         </header>
 
         <div className="flex-1 min-h-0">
-          {activeDoc.category === 'cad2d' && (activeDoc.extension === 'dxf' || activeDoc.extension === 'svg') ? (
+          {['dxf', 'dwg', 'svg'].includes(activeDoc.extension.toLowerCase()) ? (
             <Cad2DViewer
               doc={activeDoc}
               settings={settings}
@@ -451,8 +456,7 @@ export default function App() {
                 showToast(`Exported ${fmt} successfully`);
               }}
             />
-          ) : activeDoc.category === 'cad3d' &&
-            (activeDoc.sample3DType || ['stl', 'obj', 'ply', 'glb', 'gltf'].includes(activeDoc.extension)) ? (
+          ) : activeDoc.sample3DType || ['stl', 'obj', 'ply', 'glb', 'gltf'].includes(activeDoc.extension.toLowerCase()) ? (
             <Cad3DViewer
               doc={activeDoc}
               onBack={() => setActiveDoc(null)}

@@ -107,8 +107,8 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
 
       {/* Viewer Body */}
       <div className="flex-1 min-h-0 overflow-hidden">
-        {doc.category === 'pdf' && doc.dataUrl ? (
-          <PdfCanvasViewer dataUrl={doc.dataUrl} fileName={doc.name} />
+        {doc.category === 'pdf' && (doc.rawBytes || doc.dataUrl) ? (
+          <PdfCanvasViewer dataUrl={doc.dataUrl} rawBytes={doc.rawBytes} fileName={doc.name} />
         ) : doc.category === 'image' && doc.dataUrl ? (
           <div className="flex h-full w-full items-center justify-center overflow-auto bg-[#030712] p-4">
             <img

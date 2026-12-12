@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ArrowRightLeft, CheckCircle2, Download, AlertTriangle } from 'lucide-react';
+import { ArrowRightLeft, CheckCircle2, Download, AlertTriangle, Loader2 } from 'lucide-react';
 import { ConversionRecord, DocumentItem } from '../types';
 import { dxfToSvg, parseDxf } from '../utils/dxfParser';
+import { convertDwgToDxf, parseDwgBuffer } from '../utils/dwgParser';
 import { formatBytes } from '../utils/formatDetector';
 
 interface ConversionCenterProps {
@@ -18,13 +19,17 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
   onAddHistory,
 }) => {
   const convertibleDocs = documents.filter(
-    (d) => ['dxf', 'svg', 'png', 'jpg', 'jpeg', 'webp'].includes(d.extension.toLowerCase()) && (d.textContent || d.dataUrl)
+    (d) =>
+      ['dwg', 'dxf', 'svg', 'png', 'jpg', 'jpeg', 'webp'].includes(d.extension.toLowerCase()) &&
+      (d.textContent || d.dataUrl || d.rawBytes)
   );
   const [selectedId, setSelectedId] = useState(initialDocId || convertibleDocs[0]?.id || '');
   const selectedDoc = convertibleDocs.find((d) => d.id === selectedId) || convertibleDocs[0];
 
   const availableTargets = selectedDoc
-    ? selectedDoc.extension === 'dxf'
+    ? selectedDoc.extension === 'dwg'
+      ? ['DXF', 'SVG']
+      : selectedDoc.extension === 'dxf'
       ? ['SVG', 'JSON']
       : selectedDoc.extension === 'svg'
       ? ['PNG', 'JPEG']
@@ -33,6 +38,7 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
 
   const [target, setTarget] = useState<string>(availableTargets[0] || 'SVG');
   const [quality, setQuality] = useState(0.92);
+  const [converting, setConverting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -44,12 +50,26 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
       return;
     }
 
+    setConverting(true);
     try {
       let blob: Blob;
       const outExt = target.toLowerCase();
       const outName = selectedDoc.name.replace(/\.[^.]+$/, '') + '.' + outExt;
 
-      if (selectedDoc.extension === 'dxf' && selectedDoc.textContent) {
+      if (selectedDoc.extension === 'dwg') {
+        const buf =
+          selectedDoc.rawBytes ||
+          (selectedDoc.dataUrl ? await (await fetch(selectedDoc.dataUrl)).arrayBuffer() : null);
+        if (!buf) throw new Error('DWG source bytes unavailable.');
+        if (target === 'DXF') {
+          const dxfText = await convertDwgToDxf(buf);
+          if (!dxfText) throw new Error('LibreDWG could not generate DXF for this file.');
+          blob = new Blob([dxfText], { type: 'application/dxf' });
+        } else {
+          const parsed = await parseDwgBuffer(buf);
+          blob = new Blob([dxfToSvg(parsed)], { type: 'image/svg+xml' });
+        }
+      } else if (selectedDoc.extension === 'dxf' && selectedDoc.textContent) {
         const parsed = parseDxf(selectedDoc.textContent);
         if (target === 'SVG') {
           blob = new Blob([dxfToSvg(parsed)], { type: 'image/svg+xml' });
@@ -119,21 +139,22 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
       setStatusMsg(`Converted ${selectedDoc.name} → ${outName} (${formatBytes(blob.size)})`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Conversion failed.');
+    } finally {
+      setConverting(false);
     }
   };
 
   return (
-    <div className="mx-auto max-w-5xl p-6 space-y-6">
+    <div className="mx-auto max-w-5xl p-4 sm:p-6 space-y-6">
       <div>
-        <h2 className="text-2xl font-bold text-white">File Conversion Center</h2>
-        <p className="mt-1 text-sm text-slate-400">
-          Real offline client-side conversion with zero server uploads. Proprietary binary CAD formats (DWG, STEP, SLDPRT) require licensed native SDKs.
+        <h2 className="text-xl sm:text-2xl font-bold text-white">File Conversion Center</h2>
+        <p className="mt-1 text-xs sm:text-sm text-slate-400">
+          Offline DWG → DXF/SVG, DXF → SVG/JSON, SVG → PNG/JPEG, and Image format conversion directly on your device.
         </p>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-5">
-        {/* Converter Form */}
-        <div className="lg:col-span-3 rounded-2xl border border-slate-800 bg-[#0b1424] p-5 space-y-4">
+        <div className="lg:col-span-3 rounded-2xl border border-slate-800 bg-[#081020] p-5 space-y-4">
           <div>
             <label className="block text-xs font-medium text-slate-400 mb-1.5">Source File</label>
             <select
@@ -142,7 +163,7 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
                 setSelectedId(e.target.value);
                 const next = convertibleDocs.find((d) => d.id === e.target.value);
                 if (next) {
-                  setTarget(next.extension === 'dxf' ? 'SVG' : 'PNG');
+                  setTarget(next.extension === 'dwg' ? 'DXF' : next.extension === 'dxf' ? 'SVG' : 'PNG');
                 }
               }}
               className="w-full rounded-lg border border-slate-700 bg-[#050a14] px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
@@ -200,9 +221,11 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
 
           <button
             onClick={handleConvert}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 transition-colors"
+            disabled={converting}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-500 disabled:opacity-60 transition-colors"
           >
-            <ArrowRightLeft className="h-4 w-4" /> Convert & Download {target}
+            {converting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRightLeft className="h-4 w-4" />}
+            {converting ? 'Converting...' : `Convert & Download ${target}`}
           </button>
 
           {statusMsg && (
@@ -218,8 +241,7 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
           )}
         </div>
 
-        {/* History */}
-        <div className="lg:col-span-2 rounded-2xl border border-slate-800 bg-[#0b1424] p-5 flex flex-col">
+        <div className="lg:col-span-2 rounded-2xl border border-slate-800 bg-[#081020] p-5 flex flex-col">
           <h3 className="text-sm font-semibold text-white mb-3">Conversion History</h3>
           {history.length === 0 ? (
             <p className="text-xs text-slate-500">No conversions run yet in this session.</p>
@@ -229,10 +251,14 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
                 <div key={h.id} className="rounded-lg border border-slate-800 bg-[#050a14] p-3">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-white truncate max-w-[160px]">{h.sourceName}</span>
-                    <span className="text-sky-400 font-mono">{h.sourceFormat} → {h.targetFormat}</span>
+                    <span className="text-sky-400 font-mono">
+                      {h.sourceFormat} → {h.targetFormat}
+                    </span>
                   </div>
                   <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
-                    <span>{formatBytes(h.sourceSize)} → {formatBytes(h.outputSize)}</span>
+                    <span>
+                      {formatBytes(h.sourceSize)} → {formatBytes(h.outputSize)}
+                    </span>
                     <span className="inline-flex items-center gap-1 text-emerald-400">
                       <Download className="h-3 w-3" /> {h.createdAt}
                     </span>
