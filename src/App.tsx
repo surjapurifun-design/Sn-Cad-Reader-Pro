@@ -40,6 +40,7 @@ import { Cad3DViewer } from './components/Cad3DViewer';
 import { DocumentViewer } from './components/DocumentViewer';
 import { ConversionCenter } from './components/ConversionCenter';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { AddToHomeScreenModal } from './components/AddToHomeScreenModal';
 
 type BottomTab = 'drawings' | 'convert' | 'settings';
 type TopSegment = 'recent' | 'favorites' | 'storage';
@@ -126,6 +127,7 @@ export default function App() {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [copiedManifest, setCopiedManifest] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [shortcutModalDoc, setShortcutModalDoc] = useState<DocumentItem | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -144,6 +146,22 @@ export default function App() {
       void updateUserFileMetaInDb(updated);
     }
     setActiveDoc(updated);
+    try {
+      window.history.replaceState({}, '', `/?doc=${encodeURIComponent(updated.id)}`);
+      document.title = `${updated.shortcutName || updated.name} — SN CAD`;
+    } catch {
+      // ignore history errors
+    }
+  }, []);
+
+  const handleCloseViewer = useCallback(() => {
+    setActiveDoc(null);
+    try {
+      window.history.replaceState({}, '', '/');
+      document.title = 'SN CAD Reader Pro – Ultimate Edition';
+    } catch {
+      // ignore
+    }
   }, []);
 
   const ingestFiles = useCallback(
@@ -201,6 +219,12 @@ export default function App() {
       // Open immediately without waiting for IndexedDB persistence
       if (openSingle && imported.length === 1) {
         setActiveDoc(imported[0]);
+        try {
+          window.history.replaceState({}, '', `/?doc=${encodeURIComponent(imported[0].id)}`);
+          document.title = `${imported[0].name} — SN CAD`;
+        } catch {
+          // ignore
+        }
         showToast(
           sourceLabel
             ? `${sourceLabel} se "${imported[0].name}" open ho gayi`
@@ -220,21 +244,42 @@ export default function App() {
     [showToast]
   );
 
-  // Load persisted user files from IndexedDB on boot
+  // Load persisted user files from IndexedDB on boot AND handle /?doc=<id> Home Screen shortcut deep-links
   useEffect(() => {
     let active = true;
+    const deepLinkId = new URLSearchParams(window.location.search).get('doc');
+
     loadUserFilesFromDb().then((storedDocs) => {
-      if (!active || storedDocs.length === 0) return;
+      if (!active) return;
+
+      let merged: DocumentItem[] = [];
       setDocuments((prev) => {
         const existingIds = new Set(prev.map((p) => p.id));
         const fresh = storedDocs.filter((d) => !existingIds.has(d.id));
-        return [...fresh, ...prev];
+        merged = [...fresh, ...prev];
+        return merged;
       });
+
+      if (deepLinkId) {
+        const match =
+          storedDocs.find((d) => d.id === deepLinkId) ||
+          getInitialDocuments().find((d) => d.id === deepLinkId);
+        if (match) {
+          setActiveDoc(match);
+          try {
+            document.title = `${match.shortcutName || match.name} — SN CAD`;
+          } catch {
+            // ignore
+          }
+        } else {
+          showToast('Shortcut file not found or was removed');
+        }
+      }
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [showToast]);
 
   // Handle OS "Open With" (File Handling API launchQueue)
   useEffect(() => {
@@ -320,12 +365,22 @@ export default function App() {
     }
   }, [searchOpen]);
 
-  const handleTogglePin = (doc: DocumentItem) => {
-    const updated = { ...doc, pinned: !doc.pinned };
-    setDocuments((prev) => prev.map((d) => (d.id === doc.id ? updated : d)));
-    if (!doc.isSample) void updateUserFileMetaInDb(updated);
-    if (activeDoc?.id === doc.id) setActiveDoc(updated);
-    showToast(updated.pinned ? `"${doc.name}" pinned to Home Screen` : `"${doc.name}" unpinned`);
+  const handleSaveShortcut = (docId: string, shortcutName: string, pinned: boolean) => {
+    setDocuments((prev) =>
+      prev.map((d) => {
+        if (d.id !== docId) return d;
+        const updated = { ...d, pinned, shortcutName };
+        if (!d.isSample) void updateUserFileMetaInDb(updated);
+        if (activeDoc?.id === docId) setActiveDoc(updated);
+        if (shortcutModalDoc?.id === docId) setShortcutModalDoc(updated);
+        return updated;
+      })
+    );
+    showToast(pinned ? `"${shortcutName}" pinned & Home Shortcut ready` : 'Shortcut unpinned');
+  };
+
+  const handleOpenShortcutModal = (doc: DocumentItem) => {
+    setShortcutModalDoc(doc);
   };
 
   const handleToggleFavorite = (doc: DocumentItem) => {
@@ -437,8 +492,8 @@ export default function App() {
             <Cad2DViewer
               doc={activeDoc}
               settings={settings}
-              onBack={() => setActiveDoc(null)}
-              onTogglePin={handleTogglePin}
+              onBack={handleCloseViewer}
+              onAddToHomeScreen={handleOpenShortcutModal}
               onExportSuccess={(fmt, bytes) => {
                 setConversionHistory((prev) => [
                   {
@@ -459,8 +514,8 @@ export default function App() {
           ) : activeDoc.sample3DType || ['stl', 'obj', 'ply', 'glb', 'gltf'].includes(activeDoc.extension.toLowerCase()) ? (
             <Cad3DViewer
               doc={activeDoc}
-              onBack={() => setActiveDoc(null)}
-              onTogglePin={handleTogglePin}
+              onBack={handleCloseViewer}
+              onAddToHomeScreen={handleOpenShortcutModal}
               onExportSuccess={(fmt, bytes) => {
                 setConversionHistory((prev) => [
                   {
@@ -481,17 +536,29 @@ export default function App() {
           ) : (
             <DocumentViewer
               doc={activeDoc}
-              onBack={() => setActiveDoc(null)}
-              onTogglePin={handleTogglePin}
+              onBack={handleCloseViewer}
+              onAddToHomeScreen={handleOpenShortcutModal}
               onOpenConverter={(d) => {
                 setConverterDocId(d.id);
-                setActiveDoc(null);
+                handleCloseViewer();
                 setBottomTab('convert');
               }}
             />
           )}
         </div>
         <OfflineIndicator />
+        {shortcutModalDoc && (
+          <AddToHomeScreenModal
+            doc={shortcutModalDoc}
+            onClose={() => setShortcutModalDoc(null)}
+            onSaveShortcut={handleSaveShortcut}
+          />
+        )}
+        {toast && (
+          <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 rounded-lg border border-sky-500/40 bg-[#050a14] px-4 py-2 text-xs font-medium text-sky-200 shadow-xl whitespace-nowrap">
+            {toast}
+          </div>
+        )}
       </div>
     );
   }
@@ -785,11 +852,11 @@ export default function App() {
                           <Star className="h-4 w-4" fill={doc.favorite ? 'currentColor' : 'none'} />
                         </button>
                         <button
-                          onClick={() => handleTogglePin(doc)}
+                          onClick={() => handleOpenShortcutModal(doc)}
                           className={`rounded-lg p-2 hover:bg-slate-800 ${
                             doc.pinned ? 'text-sky-400' : 'text-slate-500'
                           }`}
-                          title="Pin to Home Screen"
+                          title="Add to Home Screen"
                         >
                           <Pin className="h-4 w-4" />
                         </button>
@@ -1013,6 +1080,14 @@ export default function App() {
       </nav>
 
       <OfflineIndicator />
+
+      {shortcutModalDoc && (
+        <AddToHomeScreenModal
+          doc={shortcutModalDoc}
+          onClose={() => setShortcutModalDoc(null)}
+          onSaveShortcut={handleSaveShortcut}
+        />
+      )}
 
       {/* Toast Notification */}
       {toast && (

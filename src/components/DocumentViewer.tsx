@@ -3,7 +3,7 @@ import {
   ArrowLeft,
   Download,
   FileWarning,
-  Pin,
+  Home,
   RotateCw,
   ZoomIn,
   ZoomOut,
@@ -16,14 +16,14 @@ import { PdfCanvasViewer } from './PdfCanvasViewer';
 interface DocumentViewerProps {
   doc: DocumentItem;
   onBack: () => void;
-  onTogglePin: (doc: DocumentItem) => void;
+  onAddToHomeScreen: (doc: DocumentItem) => void;
   onOpenConverter: (doc: DocumentItem) => void;
 }
 
 export const DocumentViewer: React.FC<DocumentViewerProps> = ({
   doc,
   onBack,
-  onTogglePin,
+  onAddToHomeScreen,
   onOpenConverter,
 }) => {
   const format = detectFormat(doc.name);
@@ -85,19 +85,19 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
             </>
           )}
           <button
-            onClick={() => onTogglePin(doc)}
-            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+            onClick={() => onAddToHomeScreen(doc)}
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
               doc.pinned
                 ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                : 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                : 'border-sky-500/50 bg-sky-600/20 text-sky-200 hover:bg-sky-600/30'
             }`}
           >
-            <Pin className="h-3.5 w-3.5" /> {doc.pinned ? 'Pinned' : 'Pin'}
+            <Home className="h-3.5 w-3.5" /> Add to Home Screen
           </button>
           {(doc.dataUrl || doc.textContent) && (
             <button
               onClick={handleDownload}
-              className="flex items-center gap-1 rounded-lg border border-sky-500/60 bg-sky-600/20 px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-600/30"
+              className="flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
             >
               <Download className="h-3.5 w-3.5" /> Export
             </button>

@@ -1,4 +1,4 @@
-import { DxfEntity, DxfLayer, ParsedDxf } from '../types';
+import { DxfEntity, DxfLayer, ParsedDxf, insunitsToDrawingUnit } from '../types';
 
 const ACI_COLORS: Record<number, string> = {
   1: '#ef4444', // Red
@@ -271,7 +271,7 @@ function transformEntity(
  * Genuine ASCII DXF parser supporting LINE, CIRCLE, ARC, ELLIPSE, LWPOLYLINE,
  * legacy POLYLINE+VERTEX, SPLINE, SOLID, 3DFACE, TEXT, MTEXT, POINT, and BLOCKS/INSERT.
  */
-export function parseDxf(dxfText: string): ParsedDxf & { isBinary?: boolean } {
+export function parseDxf(dxfText: string): ParsedDxf {
   if (dxfText.startsWith('AutoCAD Binary DXF')) {
     return {
       entities: [],
@@ -279,6 +279,7 @@ export function parseDxf(dxfText: string): ParsedDxf & { isBinary?: boolean } {
       bounds: { minX: 0, minY: 0, maxX: 100, maxY: 100 },
       entityCounts: {},
       units: 'mm',
+      drawingUnit: 'raw',
       isBinary: true,
     };
   }
@@ -296,6 +297,18 @@ export function parseDxf(dxfText: string): ParsedDxf & { isBinary?: boolean } {
     const value = rawLines[i + 1].trim();
     if (!Number.isNaN(code)) {
       pairs.push({ code, value });
+    }
+  }
+
+  let insunitsCode: number | undefined;
+  let lunitsCode: number | undefined;
+  for (let idx = 0; idx < pairs.length - 1; idx++) {
+    if (pairs[idx].code === 9 && pairs[idx].value === '$INSUNITS') {
+      const v = parseInt(pairs[idx + 1].value, 10);
+      if (Number.isFinite(v)) insunitsCode = v;
+    } else if (pairs[idx].code === 9 && pairs[idx].value === '$LUNITS') {
+      const v = parseInt(pairs[idx + 1].value, 10);
+      if (Number.isFinite(v)) lunitsCode = v;
     }
   }
 
@@ -489,12 +502,20 @@ export function parseDxf(dxfText: string): ParsedDxf & { isBinary?: boolean } {
     maxY = 100;
   }
 
+  const drawingUnit = insunitsCode !== undefined || lunitsCode !== undefined
+    ? insunitsToDrawingUnit(insunitsCode, lunitsCode)
+    : 'mm';
+
   return {
     entities,
     layers: Array.from(layerMap.values()),
     bounds: { minX, minY, maxX, maxY },
     entityCounts,
-    units: 'mm',
+    units: drawingUnit === 'raw' ? 'mm' : drawingUnit,
+    drawingUnit,
+    insunitsCode,
+    lunitsCode,
+    layouts: ['Model', 'Layout1'],
   };
 }
 

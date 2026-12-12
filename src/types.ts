@@ -4,6 +4,10 @@ export type SupportStatus = 'full' | 'partial' | 'requires-sdk' | 'unsupported';
 
 export type UnitType = 'mm' | 'cm' | 'm' | 'km' | 'in' | 'ft' | 'yd';
 
+export type DrawingUnitType = 'raw' | UnitType;
+
+export type DisplayUnitType = 'same' | 'ft-in' | UnitType;
+
 export type MeasurementToolType =
   | 'distance'
   | 'continuous'
@@ -56,7 +60,7 @@ export interface DocumentItem {
   textContent?: string;
   /** Optional data URL or object URL for binary files (PDF, PNG, GLB, STL) */
   dataUrl?: string;
-  /** Optional in-memory bytes for instant offline PDF rendering without blob fetch */
+  /** Optional in-memory bytes for instant offline PDF / DWG rendering without blob fetch */
   rawBytes?: ArrayBuffer;
   /** Optional identifier for built-in procedural 3D assembly */
   sample3DType?: 'gearbox' | 'villa' | 'flange';
@@ -105,15 +109,28 @@ export interface ParsedDxf {
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
   entityCounts: Record<string, number>;
   units: UnitType;
+  drawingUnit: DrawingUnitType;
+  insunitsCode?: number;
+  lunitsCode?: number;
+  layouts?: string[];
+  acadVersion?: string;
+  isBinary?: boolean;
 }
 
 export interface MeasurementRecord {
   id: string;
   tool: MeasurementToolType;
   label: string;
+  /** Raw geometry value in drawing units (for re-formatting when units/calibration change) */
+  rawValue: number;
+  /** Whether rawValue is linear, area, angle, slope, or coord */
+  kind: 'linear' | 'area' | 'angle' | 'slope';
   value: number;
+  formatted: string;
   unit: string;
   points: Array<{ x: number; y: number; z?: number }>;
+  dxRaw?: number;
+  dyRaw?: number;
   timestamp: string;
 }
 
@@ -124,6 +141,15 @@ export interface AnnotationRecord {
   text?: string;
   points: Array<{ x: number; y: number }>;
   layer: string;
+  createdAt: string;
+}
+
+export interface PhotoMarkerRecord {
+  id: string;
+  x: number;
+  y: number;
+  dataUrl: string;
+  caption: string;
   createdAt: string;
 }
 
@@ -144,7 +170,7 @@ export interface AppSettings {
   accentColor: 'sky' | 'amber' | 'emerald';
   drawingBg: '#030712' | '#0f172a' | '#1e293b' | '#ffffff';
   defaultUnit: UnitType;
-  drawingScale: number; // real-world units per drawing unit
+  drawingScale: number; // real-world multiplier per drawing unit
   decimalPlaces: number;
   snapEnabled: boolean;
   snapModes: SnapMode[];
@@ -163,5 +189,38 @@ export const UNIT_FACTORS_FROM_MM: Record<UnitType, number> = {
   ft: 1 / 304.8,
   yd: 1 / 914.4,
 };
+
+export const UNIT_TO_MM: Record<UnitType, number> = {
+  mm: 1,
+  cm: 10,
+  m: 1000,
+  km: 1000000,
+  in: 25.4,
+  ft: 304.8,
+  yd: 914.4,
+};
+
+export function insunitsToDrawingUnit(insunits?: number, lunits?: number): DrawingUnitType {
+  switch (insunits) {
+    case 1:
+      return 'in';
+    case 2:
+      return 'ft';
+    case 4:
+      return 'mm';
+    case 5:
+      return 'cm';
+    case 6:
+      return 'm';
+    case 7:
+      return 'km';
+    case 10:
+      return 'yd';
+    default:
+      // AutoCAD LUNITS = 4 (Architectural) or 3 (Engineering) uses inches by standard
+      if (lunits === 4 || lunits === 3) return 'in';
+      return 'raw';
+  }
+}
 
 export const APP_ICON_PATH = '/assets/aistudio/file_000000001fa082118d5233c1c518d93c_68d557be.png';

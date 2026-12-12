@@ -6,13 +6,13 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { ArrowLeft, ChevronDown, ChevronUp, Download, Pin, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, Download, Home, RotateCcw } from 'lucide-react';
 import { DocumentItem } from '../types';
 
 interface Cad3DViewerProps {
   doc: DocumentItem;
   onBack: () => void;
-  onTogglePin: (doc: DocumentItem) => void;
+  onAddToHomeScreen: (doc: DocumentItem) => void;
   onExportSuccess: (targetFormat: string, bytes: number) => void;
 }
 
@@ -140,7 +140,7 @@ function buildProceduralAssembly(type: 'gearbox' | 'villa' | 'flange'): THREE.Gr
   return group;
 }
 
-export const Cad3DViewer: React.FC<Cad3DViewerProps> = ({ doc, onBack, onTogglePin, onExportSuccess }) => {
+export const Cad3DViewer: React.FC<Cad3DViewerProps> = ({ doc, onBack, onAddToHomeScreen, onExportSuccess }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -424,12 +424,14 @@ export const Cad3DViewer: React.FC<Cad3DViewerProps> = ({ doc, onBack, onToggleP
         </div>
         <div className="flex items-center gap-1.5">
           <button
-            onClick={() => onTogglePin(doc)}
-            className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-              doc.pinned ? 'border-amber-500/60 bg-amber-500/15 text-amber-300' : 'border-slate-700 text-slate-200 hover:bg-slate-800'
+            onClick={() => onAddToHomeScreen(doc)}
+            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap ${
+              doc.pinned
+                ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
+                : 'border-sky-500/50 bg-sky-600/20 text-sky-200 hover:bg-sky-600/30'
             }`}
           >
-            <Pin className="h-3.5 w-3.5" /> {doc.pinned ? 'Pinned' : 'Pin'}
+            <Home className="h-3.5 w-3.5" /> Add to Home Screen
           </button>
           <button
             onClick={handleSnapshot}

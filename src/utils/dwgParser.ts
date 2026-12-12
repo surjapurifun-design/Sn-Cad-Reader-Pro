@@ -1,5 +1,5 @@
 import { Dwg_File_Type, LibreDwg, type DwgDatabase, type DwgEntity, type LibreDwgEx } from '@mlightcad/libredwg-web';
-import { DxfEntity, DxfLayer, ParsedDxf } from '../types';
+import { DxfEntity, DxfLayer, ParsedDxf, insunitsToDrawingUnit } from '../types';
 
 let libreDwgPromise: Promise<LibreDwgEx> | null = null;
 
@@ -359,9 +359,13 @@ function dwgDbToParsedDxf(db: DwgDatabase): ParsedDxf {
           const sx = Number.isFinite(e.xScale) && e.xScale !== 0 ? e.xScale : 1;
           const sy = Number.isFinite(e.yScale) && e.yScale !== 0 ? e.yScale : 1;
           const rotRad = typeof e.rotation === 'number' ? e.rotation : 0;
+          const bx = blk.baseX * sx;
+          const by = blk.baseY * sy;
+          const c = Math.cos(rotRad);
+          const s = Math.sin(rotRad);
           const childM: Matrix2D = {
-            tx: ix - blk.baseX * sx,
-            ty: iy - blk.baseY * sy,
+            tx: ix - (bx * c - by * s),
+            ty: iy - (bx * s + by * c),
             sx,
             sy,
             rotRad,
@@ -419,12 +423,24 @@ function dwgDbToParsedDxf(db: DwgDatabase): ParsedDxf {
     maxY = 100;
   }
 
+  const insunitsCode = db.header?.INSUNITS;
+  const lunitsCode = db.header?.LUNITS;
+  const drawingUnit = insunitsToDrawingUnit(insunitsCode, lunitsCode);
+  const layouts = (db.objects?.LAYOUT || [])
+    .map((l) => l.layoutName)
+    .filter((n): n is string => typeof n === 'string' && n.length > 0);
+
   return {
     entities,
     layers: Array.from(layerMap.values()),
     bounds: { minX, minY, maxX, maxY },
     entityCounts,
-    units: 'mm',
+    units: drawingUnit === 'raw' ? 'mm' : drawingUnit,
+    drawingUnit,
+    insunitsCode,
+    lunitsCode,
+    layouts: layouts.length > 0 ? layouts : ['Model', 'Layout1'],
+    acadVersion: db.header?.ACADVER,
   };
 }
 
