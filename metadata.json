@@ -1,0 +1,6 @@
+{
+  "name": "SN CAD Reader Pro – Ultimate Edition",
+  "description": "Offline-first 2D CAD (DXF/SVG), 3D CAD (STL/OBJ/PLY/GLTF), PDF & Universal Document Viewer with precision measurements, annotations, format conversion, and pinned document shortcuts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
