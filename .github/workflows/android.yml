@@ -1,0 +1,140 @@
+name: Build Android APK & Publish Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Release Version Name (e.g. 1.0.0)'
+        required: false
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Build SN CAD Reader Pro APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Type-check & Build Web Bundle
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Install Capacitor Android Packaging Tools
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+      - name: Generate & Sync Native Android Project
+        env:
+          CAPACITOR_CLI_TELEMETRY: 'false'
+        run: |
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+
+      - name: Decode Release Keystore (if configured in Secrets)
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.keystore"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=${{ runner.temp }}/release.keystore" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure Android Icons, File Intents & Version
+        env:
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: node scripts/configure-android.mjs
+
+      - name: Build Android Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Build Signed Release APK (when signing secrets are set)
+        if: steps.signing.outputs.signed == 'true'
+        working-directory: android
+        env:
+          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare Final APK Output
+        id: apk
+        run: |
+          mkdir -p release-apk
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ] && [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk release-apk/SN-CAD-Reader-Pro.apk
+            echo "filename=SN-CAD-Reader-Pro.apk" >> "$GITHUB_OUTPUT"
+            echo "apk_type=Signed Release APK" >> "$GITHUB_OUTPUT"
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/SN-CAD-Reader-Pro-debug.apk
+            echo "filename=SN-CAD-Reader-Pro-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "apk_type=Debug APK (Installable Testing Build)" >> "$GITHUB_OUTPUT"
+          fi
+          ls -lh release-apk/
+
+      - name: Upload APK as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SN-CAD-Reader-Pro-APK
+          path: release-apk/*.apk
+          retention-days: 30
+
+      - name: Publish GitHub Release with Downloadable APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: SN CAD Reader Pro v1.0.${{ github.run_number }} (${{ steps.apk.outputs.apk_type }})
+          body: |
+            ## SN CAD Reader Pro – Ultimate Edition
+            - **Build Type:** ${{ steps.apk.outputs.apk_type }}
+            - **APK File:** `${{ steps.apk.outputs.filename }}`
+            - **Features:** Offline DWG/DXF/3D/PDF Viewer, mm Precision Measurement with Drag Handles & Color Edit, DWG ↔ PDF Real Vector Converter, Color Settings Modal.
+
+            ### Android Phone par Install kaise karein:
+            1. Neeche **Assets** me `${{ steps.apk.outputs.filename }}` par tap karke download karein.
+            2. Download hone ke baad file par tap karein.
+            3. Agar Android "Install unknown apps" permission maange, to sirf apne browser/file manager ke liye allow karein (install ke baad wapas off kar sakte hain).
+          files: release-apk/*.apk
+          prerelease: ${{ steps.signing.outputs.signed != 'true' }}
