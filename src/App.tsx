@@ -41,6 +41,7 @@ import { DocumentViewer } from './components/DocumentViewer';
 import { ConversionCenter } from './components/ConversionCenter';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { AddToHomeScreenModal } from './components/AddToHomeScreenModal';
+import { applyDocumentHomeShortcutMeta, restoreDefaultAppMeta } from './utils/shortcutHelper';
 
 type BottomTab = 'drawings' | 'convert' | 'settings';
 type TopSegment = 'recent' | 'favorites' | 'storage';
@@ -146,23 +147,44 @@ export default function App() {
       void updateUserFileMetaInDb(updated);
     }
     setActiveDoc(updated);
-    try {
-      window.history.replaceState({}, '', `/?doc=${encodeURIComponent(updated.id)}`);
-      document.title = `${updated.shortcutName || updated.name} — SN CAD`;
-    } catch {
-      // ignore history errors
-    }
+    void applyDocumentHomeShortcutMeta(updated, updated.shortcutName || updated.name);
   }, []);
 
   const handleCloseViewer = useCallback(() => {
     setActiveDoc(null);
     try {
       window.history.replaceState({}, '', '/');
-      document.title = 'SN CAD Reader Pro – Ultimate Edition';
     } catch {
       // ignore
     }
+    restoreDefaultAppMeta();
   }, []);
+
+  const handleOpenConvertedCad = useCallback(
+    (fileName: string, dxfText: string) => {
+      const now = new Date().toISOString();
+      const newDoc: DocumentItem = {
+        id: `cad-conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: fileName,
+        extension: 'dxf',
+        category: 'cad2d',
+        size: new Blob([dxfText]).size,
+        lastOpened: now,
+        modifiedAt: now,
+        favorite: false,
+        pinned: false,
+        supportStatus: 'full',
+        textContent: dxfText,
+        collection: 'PDF Converted CAD',
+      };
+      setDocuments((prev) => [newDoc, ...prev]);
+      setActiveDoc(newDoc);
+      void applyDocumentHomeShortcutMeta(newDoc, newDoc.name);
+      void saveUserFileToDb(newDoc);
+      showToast(`"${fileName}" CAD Viewer me khul gaya — ab mm measure & fix kar sakte hain!`);
+    },
+    [showToast]
+  );
 
   const ingestFiles = useCallback(
     async (fileList: File[], openSingle = true, sourceLabel?: string) => {
@@ -219,12 +241,7 @@ export default function App() {
       // Open immediately without waiting for IndexedDB persistence
       if (openSingle && imported.length === 1) {
         setActiveDoc(imported[0]);
-        try {
-          window.history.replaceState({}, '', `/?doc=${encodeURIComponent(imported[0].id)}`);
-          document.title = `${imported[0].name} — SN CAD`;
-        } catch {
-          // ignore
-        }
+        void applyDocumentHomeShortcutMeta(imported[0], imported[0].shortcutName || imported[0].name);
         showToast(
           sourceLabel
             ? `${sourceLabel} se "${imported[0].name}" open ho gayi`
@@ -266,11 +283,7 @@ export default function App() {
           getInitialDocuments().find((d) => d.id === deepLinkId);
         if (match) {
           setActiveDoc(match);
-          try {
-            document.title = `${match.shortcutName || match.name} — SN CAD`;
-          } catch {
-            // ignore
-          }
+          void applyDocumentHomeShortcutMeta(match, match.shortcutName || match.name);
         } else {
           showToast('Shortcut file not found or was removed');
         }
@@ -492,8 +505,10 @@ export default function App() {
             <Cad2DViewer
               doc={activeDoc}
               settings={settings}
+              pdfDocuments={documents.filter((d) => d.extension.toLowerCase() === 'pdf')}
               onBack={handleCloseViewer}
               onAddToHomeScreen={handleOpenShortcutModal}
+              onOpenConvertedCad={handleOpenConvertedCad}
               onExportSuccess={(fmt, bytes) => {
                 setConversionHistory((prev) => [
                   {
@@ -538,6 +553,7 @@ export default function App() {
               doc={activeDoc}
               onBack={handleCloseViewer}
               onAddToHomeScreen={handleOpenShortcutModal}
+              onOpenConvertedCad={handleOpenConvertedCad}
               onOpenConverter={(d) => {
                 setConverterDocId(d.id);
                 handleCloseViewer();
@@ -882,6 +898,7 @@ export default function App() {
             history={conversionHistory}
             initialDocId={converterDocId}
             onAddHistory={(rec) => setConversionHistory((prev) => [rec, ...prev])}
+            onOpenConvertedCad={handleOpenConvertedCad}
           />
         )}
 

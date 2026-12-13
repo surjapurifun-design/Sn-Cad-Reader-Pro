@@ -129,6 +129,9 @@ export interface MeasurementRecord {
   formatted: string;
   unit: string;
   points: Array<{ x: number; y: number; z?: number }>;
+  dimOffset?: number;
+  color?: string;
+  customFormatted?: string;
   dxRaw?: number;
   dyRaw?: number;
   timestamp: string;
@@ -168,7 +171,7 @@ export interface ConversionRecord {
 export interface AppSettings {
   theme: 'dark' | 'light';
   accentColor: 'sky' | 'amber' | 'emerald';
-  drawingBg: '#030712' | '#0f172a' | '#1e293b' | '#ffffff';
+  drawingBg: '#000000' | '#030712' | '#0f172a' | '#1e293b' | '#ffffff';
   defaultUnit: UnitType;
   drawingScale: number; // real-world multiplier per drawing unit
   decimalPlaces: number;
@@ -217,9 +220,10 @@ export function insunitsToDrawingUnit(insunits?: number, lunits?: number): Drawi
     case 10:
       return 'yd';
     default:
-      // AutoCAD LUNITS = 4 (Architectural) or 3 (Engineering) uses inches by standard
+      // AutoCAD LUNITS = 4 (Architectural) or 3 (Engineering) uses inches by standard;
+      // otherwise default to millimeters (mm) as standard for architectural/civil CAD drawings
       if (lunits === 4 || lunits === 3) return 'in';
-      return 'raw';
+      return 'mm';
   }
 }
 

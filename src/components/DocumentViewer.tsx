@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft,
+  Compass,
   Download,
   FileWarning,
   Home,
@@ -12,12 +13,14 @@ import {
 import { DocumentItem } from '../types';
 import { detectFormat, formatBytes } from '../utils/formatDetector';
 import { PdfCanvasViewer } from './PdfCanvasViewer';
+import { PdfToCadModal } from './PdfToCadModal';
 
 interface DocumentViewerProps {
   doc: DocumentItem;
   onBack: () => void;
   onAddToHomeScreen: (doc: DocumentItem) => void;
   onOpenConverter: (doc: DocumentItem) => void;
+  onOpenConvertedCad?: (fileName: string, dxfText: string) => void;
 }
 
 export const DocumentViewer: React.FC<DocumentViewerProps> = ({
@@ -25,10 +28,12 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
   onBack,
   onAddToHomeScreen,
   onOpenConverter,
+  onOpenConvertedCad,
 }) => {
   const format = detectFormat(doc.name);
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
+  const [pdfToCadOpen, setPdfToCadOpen] = useState(false);
 
   const handleDownload = () => {
     const href =
@@ -61,7 +66,15 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {doc.category === 'pdf' && onOpenConvertedCad && (
+            <button
+              onClick={() => setPdfToCadOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 whitespace-nowrap"
+            >
+              <Compass className="h-3.5 w-3.5" /> PDF → CAD (Measure)
+            </button>
+          )}
           {doc.category === 'image' && (
             <>
               <button
@@ -164,6 +177,15 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           </div>
         )}
       </div>
+
+      {pdfToCadOpen && onOpenConvertedCad && (
+        <PdfToCadModal
+          initialPdfDoc={doc}
+          availablePdfDocs={[doc]}
+          onClose={() => setPdfToCadOpen(false)}
+          onOpenConvertedCad={onOpenConvertedCad}
+        />
+      )}
     </div>
   );
 };

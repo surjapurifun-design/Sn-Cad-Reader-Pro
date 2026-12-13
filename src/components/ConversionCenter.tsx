@@ -1,8 +1,17 @@
 import React, { useState } from 'react';
-import { ArrowRightLeft, CheckCircle2, Download, AlertTriangle, Loader2 } from 'lucide-react';
+import {
+  ArrowRightLeft,
+  CheckCircle2,
+  Compass,
+  Download,
+  AlertTriangle,
+  Loader2,
+} from 'lucide-react';
 import { ConversionRecord, DocumentItem } from '../types';
 import { dxfToSvg, parseDxf } from '../utils/dxfParser';
 import { convertDwgToDxf, parseDwgBuffer } from '../utils/dwgParser';
+import { exportCadToVectorPdf } from '../utils/cadPdfConverter';
+import { convertPdfPageToCad } from '../utils/pdfToCadConverter';
 import { formatBytes } from '../utils/formatDetector';
 
 interface ConversionCenterProps {
@@ -10,6 +19,7 @@ interface ConversionCenterProps {
   history: ConversionRecord[];
   initialDocId?: string;
   onAddHistory: (record: ConversionRecord) => void;
+  onOpenConvertedCad?: (fileName: string, dxfText: string) => void;
 }
 
 export const ConversionCenter: React.FC<ConversionCenterProps> = ({
@@ -17,34 +27,41 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
   history,
   initialDocId,
   onAddHistory,
+  onOpenConvertedCad,
 }) => {
   const convertibleDocs = documents.filter(
     (d) =>
-      ['dwg', 'dxf', 'svg', 'png', 'jpg', 'jpeg', 'webp'].includes(d.extension.toLowerCase()) &&
+      ['dwg', 'dxf', 'pdf', 'svg', 'png', 'jpg', 'jpeg', 'webp'].includes(d.extension.toLowerCase()) &&
       (d.textContent || d.dataUrl || d.rawBytes)
   );
   const [selectedId, setSelectedId] = useState(initialDocId || convertibleDocs[0]?.id || '');
   const selectedDoc = convertibleDocs.find((d) => d.id === selectedId) || convertibleDocs[0];
 
-  const availableTargets = selectedDoc
-    ? selectedDoc.extension === 'dwg'
-      ? ['DXF', 'SVG']
-      : selectedDoc.extension === 'dxf'
-      ? ['SVG', 'JSON']
-      : selectedDoc.extension === 'svg'
-      ? ['PNG', 'JPEG']
-      : ['PNG', 'JPEG', 'WEBP']
-    : [];
+  const getTargetsForExt = (ext: string) => {
+    const e = ext.toLowerCase();
+    if (e === 'dwg') return ['PDF', 'DXF', 'SVG'];
+    if (e === 'dxf') return ['PDF', 'SVG', 'JSON'];
+    if (e === 'pdf') return ['CAD (.DXF)'];
+    if (e === 'svg') return ['PNG', 'JPEG'];
+    return ['PNG', 'JPEG', 'WEBP'];
+  };
 
-  const [target, setTarget] = useState<string>(availableTargets[0] || 'SVG');
+  const availableTargets = selectedDoc ? getTargetsForExt(selectedDoc.extension) : [];
+  const [target, setTarget] = useState<string>(availableTargets[0] || 'PDF');
+  const [pdfPage, setPdfPage] = useState<number>(1);
+  const [pdfScaleRatio, setPdfScaleRatio] = useState<number>(100);
+  const [pdfColorMode, setPdfColorMode] = useState<'original' | 'bw'>('original');
+  const [pdfPaper, setPdfPaper] = useState<'auto' | 'a4' | 'a3'>('a3');
   const [quality, setQuality] = useState(0.92);
   const [converting, setConverting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [readyCadOutput, setReadyCadOutput] = useState<{ fileName: string; dxfText: string } | null>(null);
 
   const handleConvert = async () => {
     setStatusMsg(null);
     setErrorMsg(null);
+    setReadyCadOutput(null);
     if (!selectedDoc) {
       setErrorMsg('Please select a supported source file first.');
       return;
@@ -53,15 +70,29 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
     setConverting(true);
     try {
       let blob: Blob;
-      const outExt = target.toLowerCase();
-      const outName = selectedDoc.name.replace(/\.[^.]+$/, '') + '.' + outExt;
+      const ext = selectedDoc.extension.toLowerCase();
+      const outExt = target === 'CAD (.DXF)' ? 'dxf' : target.toLowerCase();
+      const outName =
+        selectedDoc.name.replace(/\.[^.]+$/, '') +
+        (target === 'CAD (.DXF)' ? '_CAD.dxf' : '.' + outExt);
 
-      if (selectedDoc.extension === 'dwg') {
+      if (ext === 'dwg') {
         const buf =
           selectedDoc.rawBytes ||
           (selectedDoc.dataUrl ? await (await fetch(selectedDoc.dataUrl)).arrayBuffer() : null);
         if (!buf) throw new Error('DWG source bytes unavailable.');
-        if (target === 'DXF') {
+        if (target === 'PDF') {
+          const parsed = await parseDwgBuffer(buf);
+          blob = exportCadToVectorPdf(parsed, {
+            paperSize: pdfPaper,
+            orientation: 'landscape',
+            colorMode: pdfColorMode,
+            background: 'white',
+            includeMeasurements: false,
+            includeAnnotations: false,
+            title: selectedDoc.name,
+          });
+        } else if (target === 'DXF') {
           const dxfText = await convertDwgToDxf(buf);
           if (!dxfText) throw new Error('LibreDWG could not generate DXF for this file.');
           blob = new Blob([dxfText], { type: 'application/dxf' });
@@ -69,14 +100,33 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
           const parsed = await parseDwgBuffer(buf);
           blob = new Blob([dxfToSvg(parsed)], { type: 'image/svg+xml' });
         }
-      } else if (selectedDoc.extension === 'dxf' && selectedDoc.textContent) {
+      } else if (ext === 'dxf' && selectedDoc.textContent) {
         const parsed = parseDxf(selectedDoc.textContent);
-        if (target === 'SVG') {
+        if (target === 'PDF') {
+          blob = exportCadToVectorPdf(parsed, {
+            paperSize: pdfPaper,
+            orientation: 'landscape',
+            colorMode: pdfColorMode,
+            background: 'white',
+            includeMeasurements: false,
+            includeAnnotations: false,
+            title: selectedDoc.name,
+          });
+        } else if (target === 'SVG') {
           blob = new Blob([dxfToSvg(parsed)], { type: 'image/svg+xml' });
         } else {
           blob = new Blob([JSON.stringify(parsed, null, 2)], { type: 'application/json' });
         }
-      } else if (selectedDoc.extension === 'svg' && selectedDoc.textContent) {
+      } else if (ext === 'pdf') {
+        const source = selectedDoc.rawBytes || selectedDoc.dataUrl;
+        if (!source) throw new Error('PDF source bytes unavailable.');
+        const res = await convertPdfPageToCad(source, pdfPage, pdfScaleRatio);
+        if (res.parsed.entities.length === 0) {
+          throw new Error('Is PDF page me koi line ya text detect nahi hua.');
+        }
+        blob = new Blob([res.dxfText], { type: 'application/dxf' });
+        setReadyCadOutput({ fileName: outName, dxfText: res.dxfText });
+      } else if (ext === 'svg' && selectedDoc.textContent) {
         const img = new Image();
         const svgBlob = new Blob([selectedDoc.textContent], { type: 'image/svg+xml;charset=utf-8' });
         const svgUrl = URL.createObjectURL(svgBlob);
@@ -130,7 +180,7 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
         id: `conv-${Date.now()}`,
         sourceName: selectedDoc.name,
         sourceFormat: selectedDoc.extension.toUpperCase(),
-        targetFormat: target,
+        targetFormat: outExt.toUpperCase(),
         sourceSize: selectedDoc.size,
         outputSize: blob.size,
         status: 'completed',
@@ -147,9 +197,9 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
   return (
     <div className="mx-auto max-w-5xl p-4 sm:p-6 space-y-6">
       <div>
-        <h2 className="text-xl sm:text-2xl font-bold text-white">File Conversion Center</h2>
+        <h2 className="text-xl sm:text-2xl font-bold text-white">DWG ↔ PDF &amp; File Conversion Center</h2>
         <p className="mt-1 text-xs sm:text-sm text-slate-400">
-          Offline DWG → DXF/SVG, DXF → SVG/JSON, SVG → PNG/JPEG, and Image format conversion directly on your device.
+          100% Real offline DWG/DXF → Vector PDF, PDF → Vector CAD (with mm measure &amp; 2-point fix), DWG → DXF/SVG, aur Image conversion.
         </p>
       </div>
 
@@ -161,9 +211,10 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
               value={selectedDoc?.id || ''}
               onChange={(e) => {
                 setSelectedId(e.target.value);
+                setReadyCadOutput(null);
                 const next = convertibleDocs.find((d) => d.id === e.target.value);
                 if (next) {
-                  setTarget(next.extension === 'dwg' ? 'DXF' : next.extension === 'dxf' ? 'SVG' : 'PNG');
+                  setTarget(getTargetsForExt(next.extension)[0]);
                 }
               }}
               className="w-full rounded-lg border border-slate-700 bg-[#050a14] px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
@@ -196,6 +247,60 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
               </div>
             </div>
 
+            {target === 'PDF' && (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1 text-xs">
+                  <span className="text-slate-400">Sheet</span>
+                  <select
+                    value={pdfPaper}
+                    onChange={(e) => setPdfPaper(e.target.value as 'auto' | 'a4' | 'a3')}
+                    className="w-full rounded-lg border border-slate-700 bg-[#050a14] px-2 py-1.5 text-xs text-white"
+                  >
+                    <option value="a3">A3</option>
+                    <option value="a4">A4</option>
+                    <option value="auto">Auto</option>
+                  </select>
+                </label>
+                <label className="space-y-1 text-xs">
+                  <span className="text-slate-400">Color</span>
+                  <select
+                    value={pdfColorMode}
+                    onChange={(e) => setPdfColorMode(e.target.value as 'original' | 'bw')}
+                    className="w-full rounded-lg border border-slate-700 bg-[#050a14] px-2 py-1.5 text-xs text-white"
+                  >
+                    <option value="original">Color</option>
+                    <option value="bw">B / W</option>
+                  </select>
+                </label>
+              </div>
+            )}
+
+            {target === 'CAD (.DXF)' && (
+              <div className="grid grid-cols-2 gap-2">
+                <label className="space-y-1 text-xs">
+                  <span className="text-slate-400">PDF Page</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={pdfPage}
+                    onChange={(e) => setPdfPage(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full rounded-lg border border-slate-700 bg-[#050a14] px-2 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <label className="space-y-1 text-xs">
+                  <span className="text-slate-400">Scale (1:N)</span>
+                  <input
+                    type="number"
+                    min={0.1}
+                    step="any"
+                    value={pdfScaleRatio}
+                    onChange={(e) => setPdfScaleRatio(Math.max(0.1, Number(e.target.value) || 1))}
+                    className="w-full rounded-lg border border-slate-700 bg-[#050a14] px-2 py-1.5 text-xs text-white"
+                  />
+                </label>
+              </div>
+            )}
+
             {(target === 'JPEG' || target === 'WEBP') && (
               <div>
                 <label className="block text-xs font-medium text-slate-400 mb-1.5">
@@ -216,7 +321,13 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
 
           <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
-            <span>Converting vector CAD geometry to raster images (PNG/JPEG) removes editable layer and entity data.</span>
+            <span>
+              {target === 'CAD (.DXF)'
+                ? 'PDF se real vector lines aur text extract honge. Open karne ke baad aap kisi bhi wall ke 2 corners par measure karke red ✎ se exact mm scale fix & save kar sakte hain.'
+                : target === 'PDF'
+                ? 'DWG/DXF se 100% real sharp vector PDF banega (zoom karne par blur nahi hoga).'
+                : 'Converting vector CAD geometry to raster images (PNG/JPEG) removes editable layer and entity data.'}
+            </span>
           </div>
 
           <button
@@ -227,6 +338,15 @@ export const ConversionCenter: React.FC<ConversionCenterProps> = ({
             {converting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRightLeft className="h-4 w-4" />}
             {converting ? 'Converting...' : `Convert & Download ${target}`}
           </button>
+
+          {readyCadOutput && onOpenConvertedCad && (
+            <button
+              onClick={() => onOpenConvertedCad(readyCadOutput.fileName, readyCadOutput.dxfText)}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-500 transition-colors"
+            >
+              <Compass className="h-4 w-4" /> Open Converted CAD &amp; Measure (mm)
+            </button>
+          )}
 
           {statusMsg && (
             <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-300">
