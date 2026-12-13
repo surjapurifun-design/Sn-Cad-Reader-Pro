@@ -8,31 +8,23 @@ const buildGradlePath = path.join(root, 'android', 'app', 'build.gradle');
 const icon512 = path.join(root, 'public', 'pwa-512x512.png');
 const icon192 = path.join(root, 'public', 'pwa-192x192.png');
 
-// 1. Copy SN CAD Reader Pro PNG app icons into all Android mipmap densities
+// 1. Copy SN CAD Reader Pro PNG app icons into mipmap-xxxhdpi (Android scales smoothly for all densities)
 if (fs.existsSync(androidResDir) && (fs.existsSync(icon512) || fs.existsSync(icon192))) {
   const srcIcon = fs.existsSync(icon512) ? icon512 : icon192;
-  const mipmapDirs = [
-    'mipmap-mdpi',
-    'mipmap-hdpi',
-    'mipmap-xhdpi',
-    'mipmap-xxhdpi',
-    'mipmap-xxxhdpi',
-  ];
 
-  // Remove default adaptive icon XMLs so Android displays our crisp SN CAD Reader Pro PNG icon
-  const adaptiveDir = path.join(androidResDir, 'mipmap-anydpi-v26');
-  if (fs.existsSync(adaptiveDir)) {
-    fs.rmSync(adaptiveDir, { recursive: true, force: true });
-  }
-
-  for (const dir of mipmapDirs) {
+  // Remove default adaptive icon XMLs and lower-density default icons so Android uses our high-res PNG icon cleanly
+  for (const dir of ['mipmap-anydpi-v26', 'mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi']) {
     const targetDir = path.join(androidResDir, dir);
-    fs.mkdirSync(targetDir, { recursive: true });
-    fs.copyFileSync(srcIcon, path.join(targetDir, 'ic_launcher.png'));
-    fs.copyFileSync(srcIcon, path.join(targetDir, 'ic_launcher_round.png'));
-    fs.copyFileSync(srcIcon, path.join(targetDir, 'ic_launcher_foreground.png'));
+    if (fs.existsSync(targetDir)) {
+      fs.rmSync(targetDir, { recursive: true, force: true });
+    }
   }
-  console.log('✓ Copied SN CAD Reader Pro launcher icons to Android mipmap folders.');
+
+  const xxxhdpiDir = path.join(androidResDir, 'mipmap-xxxhdpi');
+  fs.mkdirSync(xxxhdpiDir, { recursive: true });
+  fs.copyFileSync(srcIcon, path.join(xxxhdpiDir, 'ic_launcher.png'));
+  fs.copyFileSync(srcIcon, path.join(xxxhdpiDir, 'ic_launcher_round.png'));
+  console.log('✓ Installed SN CAD Reader Pro launcher icon in mipmap-xxxhdpi.');
 }
 
 // 2. Inject File Manager / WhatsApp VIEW & SEND intent filters + Shortcut permission into AndroidManifest.xml
